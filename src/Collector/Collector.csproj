@@ -1,9 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <ServerGarbageCollector>false</ServerGarbageCollector>      <!-- Workstation GC: заметно меньше памяти -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection> <!-- нет фонового GC-потока, меньше CPU для batch-задач -->
+    <TieredPGO>true</TieredPGO>
+    <InvariantGlobalization>true</InvariantGlobalization>
     <OutputType>Exe</OutputType>
     <TargetFramework>net9.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Apache.Avro" Version="1.11.3" />
+    <PackageReference Include="Parquet.Net" Version="5.2.0" />
+  </ItemGroup>
 </Project>

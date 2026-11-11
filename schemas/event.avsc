@@ -1,0 +1,10 @@
+{
+  "type": "record",
+  "name": "GitHubEvent",
+  "namespace": "HybridSystems",
+  "fields": [
+    { "name": "event_key", "type": "string", "doc": "Уникальный идентификатор события GitHub" },
+    { "name": "event_time", "type": { "type": "long", "logicalType": "timestamp-millis" }, "doc": "Время события в UTC" },
+    { "name": "payload", "type": "string", "doc": "Исходное событие в JSON" }
+  ]
+}

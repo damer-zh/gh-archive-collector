@@ -1,0 +1,24 @@
+# Каталог данных
+
+| Набор | Назначение | Расположение | Производитель | Потребители |
+|---|---|---|---|---|
+| `raw.stream` | Отфильтрованные события GH Archive, поток | `data/raw/stream/dt=.../hour=.../*.jsonl.gz` | .NET collector | ЛР2+ |
+| `raw.history` | Исторический срез GH Archive | `data/raw/history/dt=.../hour=.../*.jsonl.gz` | .NET collector | ЛР2+ |
+| `parquet.events` | События с типами схемы и партициями по дате | `data/duckdb/parquet/events/event_date=.../*.parquet` | .NET `to-parquet` | ЛР3+ |
+| `raw.stream` (lake) | Копия закрытого потокового сырья | `s3://lake/raw/stream/dt=YYYY-MM-DD/hour=HH/*.jsonl.gz` | collector | DuckDB, ЛР3 |
+| `raw.history` (lake) | Копия исторического сырья | `s3://lake/raw/history/dt=YYYY-MM-DD/hour=HH/*.jsonl.gz` | collector | DuckDB, ЛР3 |
+| `clean.events` | Очищенные события, дедупликация по `event_key`, UTC | `s3://lake/clean/events/event_date=YYYY-MM-DD/*.parquet` | `jobs/clean.sql` | Iceberg, ClickHouse |
+| `lake.clean.events` | Iceberg-таблица очищенных событий | каталог Lakekeeper, namespace `clean` | `jobs/iceberg_load.sql` | StarRocks, ЛР5 |
+| `stg.events` | Приёмный слой ClickHouse | база `stg`, партиция `event_date` | `jobs/stg_load.sql` | `core.events` |
+| `core.events` | Нормализованные факты | база `core`, партиция `event_date` | `jobs/mart_load.sql` | `mart.fact_events` |
+| `mart.fact_events` | Факты витрины звёздной схемы | база `mart`, партиция `event_date` | `jobs/mart_load.sql` | Superset |
+| `mart.dim_repository` | SCD2-измерение репозитория | база `mart`, `valid_from/valid_to` | `jobs/mart_load.sql` | Superset |
+| `mart.events_hourly` | Почасовой агрегат витрины | materialized view `events_hourly_mv` | ClickHouse | Superset |
+
+## Соглашение озера
+
+Ключ объекта: `<layer>/<stream-or-history>/dt=YYYY-MM-DD/hour=HH/<stable-file-name>`. Партиции используют UTC. Имя файла содержит исходный час, поэтому повторная загрузка делает PUT в тот же ключ и не создаёт копию. Объекты считаются неизменяемыми; очистка пишет новый ключ слоя `clean`, а не меняет сырьё. Срок хранения: `raw.stream` — 56 суток, `raw.history` — до защиты ЛР5, `clean.events` — до конца семестра. Удаление выполняется `jobs/retention.py`, сначала с `--dry-run`.
+
+## Связи сервисов
+
+`collector -> lake/raw`; `DuckDB -> lake/clean`; `DuckDB/Iceberg -> Lakekeeper`; `StarRocks -> lake.clean.events`; `ClickHouse -> lake/clean -> stg -> core -> mart`; `Superset -> mart`.

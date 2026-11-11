@@ -55,3 +55,7 @@ CodeCoverage/
 *.VisualState.xml
 TestResult.xml
 nunit-*.xml
+
+# Data files (.parquet, .csv, .tsv, .data, .db, .sqlite)
+*.parquet
+*.jsonl.gz
