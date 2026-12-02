@@ -13,6 +13,11 @@ public sealed record CollectorOptions(
     int MaxBackoffSeconds,
     int MetricsPort,
     double RawLimitGb,
+    string BrokerBootstrap,
+    string RegistryUrl,
+    string Topic,
+    string ReplayTopic,
+    double ReplaySpeed,
     DateTime? HistoryFrom,
     DateTime? HistoryTo)
 {
@@ -31,6 +36,11 @@ public sealed record CollectorOptions(
         GetInt("COLLECTOR_MAX_BACKOFF_SECONDS", 300),
         GetInt("COLLECTOR_METRICS_PORT", 9101),
         GetDouble("COLLECTOR_RAW_LIMIT_GB", 20),
+        Get("BROKER_BOOTSTRAP", "localhost:9092"),
+        Get("REGISTRY_URL", "http://localhost:8081"),
+        Get("COLLECTOR_TOPIC", "github-events"),
+        Get("COLLECTOR_REPLAY_TOPIC", "github-events-replay"),
+        GetDouble("COLLECTOR_REPLAY_SPEED", 10),
         GetDate("COLLECTOR_HISTORY_FROM"),
         GetDate("COLLECTOR_HISTORY_TO"));
 

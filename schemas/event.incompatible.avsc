@@ -1,0 +1,10 @@
+{
+  "type": "record",
+  "name": "GitHubEvent",
+  "namespace": "HybridSystems",
+  "fields": [
+    { "name": "event_key", "type": "string" },
+    { "name": "event_time", "type": "string" },
+    { "name": "payload", "type": "string" }
+  ]
+}

@@ -41,3 +41,30 @@
 - Загрузка: `jobs/stg_load.sql` и `jobs/mart_load.sql`; повтор суток заменяет партицию.
 - Витрина: факт `mart.fact_events`, измерение репозитория SCD2 `mart.dim_repository`, агрегат `mart.events_hourly_mv`.
 - Вопросы для Superset: динамика событий по часам (линейный график), распределение по типу события (столбцы), топ репозиториев (горизонтальные столбцы). Время и объём трёх путей вносятся после запуска DuckDB, StarRocks и ClickHouse на стенде.
+
+## ЛР6
+
+- Kafka topic: `github-events`, 3 партиции; ключ — `event_key`.
+- Реестр: subject `github-events-value`, схема `event.v2.avsc`, совместимость `BACKWARD`.
+- Несовместимая схема: `schemas/event.incompatible.avsc`; проверка — `python jobs/register_schema.py`, ожидаемый ответ регистрации — HTTP 409.
+- Отправка: `dotnet run --project src/Collector/Collector.csproj -- produce`; повтор: `... -- replay`.
+- Sink: `dotnet run --project src/Collector/Collector.csproj -- sink`; группа `sink`, результат — `raw.topic` в Parquet.
+- Lag, сверка ключей и распределение по партициям фиксируются после запуска Kafka.
+
+## ЛР7
+
+- Пакетный агрегат: `dotnet run --project src/Collector/Collector.csproj -- aggregate-csharp YYYY-MM-DD`; результат — локальный Parquet-эквивалент `lake.clean.events_hourly`.
+- Dagster: `dags/pipeline.py`, суточные партиции, расписание `01:30 UTC`.
+- Проверки качества: freshness, обязательные поля и диапазоны; критические нарушения останавливают материализацию.
+- Стадии Spark, shuffle, partition pruning и объём чтения заполняются по `explain("formatted")` и Spark UI.
+
+## ЛР8
+
+- Поток: `dotnet run --project src/Collector/Collector.csproj -- stream-csharp`, окно 5 минут, watermark 15 минут, append в Parquet-слой, checkpoint `data/stream/state.json`.
+- Медиана/p95/p99 задержки источника и обоснование размеров окна/watermark добавляются после суточного замера.
+- Позднее событие, сверка с ЛР7 и восстановление после перезапуска фиксируются по журналу Spark и таблице `lake.clean.events_rt`.
+
+## ЛР9
+
+- Вопрос: как менялось число событий по типам между датами за всю историю?
+- Запрос DuckDB: `jobs/research.sql`; результаты StarRocks/ClickHouse и медианы трёх запусков добавляются после измерения.

@@ -18,6 +18,9 @@ public sealed class CollectorService(CollectorOptions options, JsonLogger logger
         var http = new RetryingHttpClient(httpClient, logger, options.MaxRetries, options.MaxBackoffSeconds);
         var source = new GhArchiveSource(options, http, logger, metrics);
         var store = new RawEventStore(options, metrics);
+        await using var publisher = mode.Equals("produce", StringComparison.OrdinalIgnoreCase)
+            ? new KafkaAvroPublisher(options, Path.Combine(options.SchemaDirectory, "event.v2.avsc"))
+            : null;
         
         Console.WriteLine($"Collector started in {mode} mode. Base URL: {options.BaseUrl}, Raw Directory: {options.RawDirectory}, Parquet Directory: {options.ParquetDirectory}, Schema Directory: {options.SchemaDirectory}, Event Types: {string.Join(", ", options.EventTypes)}, Poll Seconds: {options.PollSeconds}, Publication Delay Minutes: {options.PublicationDelayMinutes}, Max Retries: {options.MaxRetries}, Max Backoff Seconds: {options.MaxBackoffSeconds}, Metrics Port: {options.MetricsPort}, Raw Limit GB: {options.RawLimitGb}, History From: {options.HistoryFrom?.ToString("O") ?? "null"}, History To: {options.HistoryTo?.ToString("O") ?? "null"}");
         
@@ -27,7 +30,7 @@ public sealed class CollectorService(CollectorOptions options, JsonLogger logger
         {
             var from = options.HistoryFrom ?? DateTime.UtcNow.AddDays(-7).Date;
             var to = options.HistoryTo ?? DateTime.UtcNow.Date;
-            for (var hour = from; hour < to; hour = hour.AddHours(1)) await ProcessHourAsync(hour, "history", source, store, metrics, token);
+            for (var hour = from; hour < to; hour = hour.AddHours(1)) await ProcessHourAsync(hour, "history", source, store, metrics, publisher, options.Topic, token);
         }
         else
         {
@@ -38,7 +41,7 @@ public sealed class CollectorService(CollectorOptions options, JsonLogger logger
                 var closed = DateTime.UtcNow.AddHours(-1).AddMinutes(-options.PublicationDelayMinutes);
                 if (next <= closed)
                 {
-                    await ProcessHourAsync(next, "stream", source, store, metrics, token);
+                    await ProcessHourAsync(next, "stream", source, store, metrics, publisher, options.Topic, token);
                     await cursor.WriteAsync(next, token);
                     next = next.AddHours(1);
                 }
@@ -48,12 +51,45 @@ public sealed class CollectorService(CollectorOptions options, JsonLogger logger
         metricsCts.Cancel();
     }
 
-    private static async Task ProcessHourAsync(DateTime hour, string partition, GhArchiveSource source, RawEventStore store, MetricsServer metrics, CancellationToken token)
+    public async Task ReplayAsync(CancellationToken token)
+    {
+        await using var publisher = new KafkaAvroPublisher(options, Path.Combine(options.SchemaDirectory, "event.v2.avsc"));
+        var from = options.HistoryFrom ?? DateTime.UtcNow.Date.AddDays(-1);
+        var to = options.HistoryTo ?? from.AddHours(1);
+        foreach (var file in Directory.EnumerateFiles(options.RawDirectory, "*.jsonl.gz", SearchOption.AllDirectories).OrderBy(x => x))
+        {
+            await using var input = File.OpenRead(file);
+            await using var gzip = new System.IO.Compression.GZipStream(input, System.IO.Compression.CompressionMode.Decompress);
+            using var reader = new StreamReader(gzip);
+            string? line;
+            while ((line = await reader.ReadLineAsync(token)) is not null)
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                var time = DateTimeOffset.Parse(root.GetProperty("event_time").GetString()!);
+                if (time < from || time >= to) continue;
+                var item = new Collector.Domain.RawEvent(root.GetProperty("event_key").GetString()!, time, root.GetProperty("payload").GetRawText());
+                try { await publisher.PublishAsync(item, options.ReplayTopic, token); }
+                catch (Exception ex) { await logger.WarningAsync("replay_publish_failed", new { error = ex.Message }); }
+                await Task.Delay(TimeSpan.FromMilliseconds(Math.Max(1, 1000 / Math.Max(0.01, options.ReplaySpeed))), token);
+            }
+        }
+    }
+
+    private static async Task ProcessHourAsync(DateTime hour, string partition, GhArchiveSource source, RawEventStore store, MetricsServer metrics, KafkaAvroPublisher? publisher, string topic, CancellationToken token)
     {
         try
         {
             var events = await source.ReadHourAsync(hour, token);
             await store.WriteHourAsync(hour, partition, events, token);
+            if (publisher is not null)
+            {
+                foreach (var item in events)
+                {
+                    try { await publisher.PublishAsync(item, topic, token); }
+                    catch (Exception ex) { metrics.Errors++; Console.WriteLine($"[WARN] Kafka publish failed: {ex.Message}"); }
+                }
+            }
         }
         catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound || 
                                             ex.Message.Contains("404") || 

@@ -29,3 +29,9 @@ dotnet run --project src/Collector/Collector.csproj -- clean-local
 ## ЛР3–ЛР5
 
 Скрипты находятся в [`jobs/`](jobs/). SQL-файлы используют плейсхолдеры `TARGET_DAY`, `PERIOD_START`, `PERIOD_END`, `S3_ENDPOINT` и учётные данные стенда; перед запуском их подставляет оболочка стенда. Локально retention можно проверить на `data/lake` в режиме `--dry-run`.
+
+## ЛР6–ЛР9
+
+Для ЛР6 используются `produce`, `replay` и C#-команда `sink`. Для ЛР7–ЛР8 основной локальный путь — C#-команды `aggregate-csharp`, `quality-csharp`, `stream-csharp`. Python-файлы в `jobs/` оставлены как совместимые адаптеры для стандартного Spark/Dagster-профиля стенда. ЛР9 содержит пример вопроса и запроса в `jobs/research.sql`.
+
+Полный локальный C#-конвейер ЛР7 запускается так: `dotnet run --project src/Collector/Collector.csproj -- pipeline-csharp 2024-01-15 2024-01-16 2024-01-17`.
