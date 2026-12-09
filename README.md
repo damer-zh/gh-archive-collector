@@ -1,37 +1,22 @@
-# Hybrid Systems — вариант 001
+# GH Archive — вариант 1
 
-Работа выполняется на .NET 9 и C#. Краткие конспекты лабораторных работ находятся в [`docs/labs/`](docs/labs/).
+Сборщик написан на C#/.NET 9. Системы варианта сохраняются: Garage, Lakekeeper/Iceberg, StarRocks, ClickHouse, Superset, Kafka, Dagster и Spark Structured Streaming. Команды `aggregate-csharp`, `pipeline-csharp` и `stream-csharp` — только локальные эксперименты, не замена обязательных работ на стенде.
 
-ЛР1–ЛР2 реализуют сборщик GH Archive, Avro-проверку и конвертацию событий в Parquet. Добавлены стендовые артефакты ЛР3–ЛР5: очистка/retention озера, загрузка Iceberg и обслуживание снимков, а также загрузка ClickHouse-витрины.
+## Установка на стенде курса
 
-## ЛР1: запуск локально
+Создайте рабочий репозиторий из официального стенда по методическим указаниям и перенесите в него файлы этого проекта без перезаписи файлов Compose стенда. В `COMPOSE_FILE` добавьте `compose.collector-dotnet.yaml` последним компонентом, после файлов нужных сервисов. Заполните `.env` по `.env.example` стенда, включая `VARIANT=1`, `SOURCE=github`, `SOURCE_FILTER=PullRequestEvent,IssuesEvent,IssueCommentEvent`, и укажите реальный контакт в `COLLECTOR_USER_AGENT`. С ЛР3 задайте `COLLECTOR_LAKE_PREFIX=raw` и настройки `S3_*`. Пустой префикс отключает копирование. Для связи между контейнерами используйте адреса сервисов стенда.
 
-```powershell
-$env:SOURCE_FILTER = "PullRequestEvent,IssuesEvent,IssueCommentEvent"
-$env:COLLECTOR_RAW_DIR = "data/raw"
-$env:COLLECTOR_USER_AGENT = "hybrid-systems-collector/1.0 (contact: replace-me)"
-dotnet run --project src/Collector/Collector.csproj -- backfill
-dotnet run --project src/Collector/Collector.csproj -- record
-```
+Сборка и запуск выполняются командами из задания: `docker compose build collector`, `docker compose run --rm collector backfill`, `docker compose --profile lab1 up -d`. На профилях ЛР3–ЛР9 контейнер `raw-sync` копирует закрытые файлы в Garage и повторяет попытки при сбоях. Он не удаляет исходные файлы. При включённом копировании сборщик удаляет при ротации только файлы с подтверждением загрузки; если Garage долго недоступен и предел исчерпан, сбор приостанавливается до восстановления копирования и перезапуска службы.
 
-Для исторического среза задаются `COLLECTOR_HISTORY_FROM` и `COLLECTOR_HISTORY_TO` в UTC. Потоковые файлы записываются в `data/raw/stream`, исторические — в `data/raw/history`.
+Файлы потока и истории сжимаются отдельно, курсор хранится в `data/raw/state`. Сборщик повторяет недоступный час и не продвигает курсор до закрытия файла. Операция backfill по умолчанию охватывает семь календарных суток до текущих суток; для точного периода задайте `COLLECTOR_HISTORY_FROM` и `COLLECTOR_HISTORY_TO` в UTC.
 
-## ЛР2: команды
+## Основные задания
 
-```powershell
-dotnet run --project src/Collector/Collector.csproj -- check-schema
-dotnet run --project src/Collector/Collector.csproj -- to-parquet
-dotnet run --project src/Collector/Collector.csproj -- clean-local
-```
+- ЛР2: `check-schema`, `to-parquet`, а также запрос `jobs/to_parquet.sql`; измерения и эволюцию Parquet нужно выполнить на собственных данных.
+- ЛР3–ЛР4: подключите DuckDB к Garage и каталогу, как описано в методических указаниях. Установите переменную DuckDB `day` и выполните `jobs/clean.sql`, затем `jobs/iceberg_load.sql`. Проверьте чтение таблицы через StarRocks и процедуры обслуживания через Spark.
+- ЛР5: загрузите суточную партицию `jobs/stg_load.sql` и выполните `jobs/mart_load.sql`. В первом файле подставляются дата в пути и параметры доступа через защищённую оболочку; `{day:Date}` передаётся параметром ClickHouse. Создайте дашборд в Superset и проведите измерения.
+- ЛР6: зарегистрируйте Avro v2, запустите сборщик в `produce`, а `jobs/sink.py` — с настройками Kafka, реестра и Garage. Sink записывает устойчивый ключ объекта для каждого сообщения и фиксирует offset после записи.
+- ЛР7: создайте в ClickHouse базу `lake_ice` над каталогом согласно методическим указаниям. `dags/pipeline.py` вызывает DuckDB, Spark и ClickHouse для дневной партиции; расписание Dagster задаёт 01:30 UTC. Для свежести `QUALITY_MAX_GAP_MINUTES` по умолчанию равен 120; значение необходимо обосновать собственными измерениями источника.
+- ЛР8: запустите `jobs/stream.py` через Spark Structured Streaming; схема v2 читается из реестра по теме. Создайте представление `jobs/realtime_mart.sql` над `lake_ice`. Окно и watermark в коде — предварительные значения, их нужно обосновать измерениями на собственных данных и проверить позднее событие.
 
-Проверка схемы берёт первый доступный `.jsonl.gz`, а конвертация обрабатывает поток и историю из `COLLECTOR_RAW_DIR`. Команда `clean-local` — локальная C#-проверка очистки ЛР3: дедупликация по `event_key` и запись `data/lake/clean/events/event_date=...`.
-
-## ЛР3–ЛР5
-
-Скрипты находятся в [`jobs/`](jobs/). SQL-файлы используют плейсхолдеры `TARGET_DAY`, `PERIOD_START`, `PERIOD_END`, `S3_ENDPOINT` и учётные данные стенда; перед запуском их подставляет оболочка стенда. Локально retention можно проверить на `data/lake` в режиме `--dry-run`.
-
-## ЛР6–ЛР9
-
-Для ЛР6 используются `produce`, `replay` и C#-команда `sink`. Для ЛР7–ЛР8 основной локальный путь — C#-команды `aggregate-csharp`, `quality-csharp`, `stream-csharp`. Python-файлы в `jobs/` оставлены как совместимые адаптеры для стандартного Spark/Dagster-профиля стенда. ЛР9 содержит пример вопроса и запроса в `jobs/research.sql`.
-
-Полный локальный C#-конвейер ЛР7 запускается так: `dotnet run --project src/Collector/Collector.csproj -- pipeline-csharp 2024-01-15 2024-01-16 2024-01-17`.
+Проект содержит заготовки, а не доказательства приёмки. Нужно отдельно выполнить все измерения, проверить результаты в интерфейсах стенда, заполнить `SOURCE.md`, `CATALOG.md`, `NOTES.md` и предъявить результаты на защите. `docs/VERIFY-LABS-3-5.md` и `docs/VERIFY-LABS-6-9.md` содержат дополнительные контрольные пункты, но отдельные команды в них могут относиться к прежнему локальному пути.

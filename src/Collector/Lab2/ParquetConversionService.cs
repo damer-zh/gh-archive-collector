@@ -18,14 +18,12 @@ public sealed class ParquetConversionService(CollectorOptions options, JsonLogge
         
         Directory.CreateDirectory(options.ParquetDirectory);
         
-        // Получаем список файлов в массив, чтобы избежать повторных чтений директории
         var files = Directory.GetFiles(options.RawDirectory, "*.jsonl.gz", SearchOption.AllDirectories);
         var totalWritten = 0L;
         var uniquePartitions = new HashSet<string>();
 
         foreach (var file in files)
         {
-            // Локальный словарь для пакета из ОДНОГО файла
             var fileBatch = new Dictionary<string, List<ParquetEvent>>();
 
             await using (var input = File.OpenRead(file))
@@ -56,7 +54,6 @@ public sealed class ParquetConversionService(CollectorOptions options, JsonLogge
                 }
             }
 
-            // Записываем собранную порцию данных из текущего файла на диск
             foreach (var (eventDate, rows) in fileBatch)
             {
                 uniquePartitions.Add(eventDate);
@@ -64,20 +61,12 @@ public sealed class ParquetConversionService(CollectorOptions options, JsonLogge
 
                 var outputDirectory = Path.Combine(options.ParquetDirectory, $"event_date={eventDate}");
                 Directory.CreateDirectory(outputDirectory);
-                var outputPath = Path.Combine(outputDirectory, "events.parquet");
-
-                // Если файл уже существует, открываем в режиме Append (если библиотека поддерживает), 
-                // иначе создаем уникальный файл для каждого исходного архива, чтобы избежать коллизий записи.
-                // Самый надежный подход в Data Engineering для MapReduce-подобных задач: 
-                // называть файлы по имени исходного архива или Guid.
                 var sourceFileName = Path.GetFileNameWithoutExtension(Path.GetFileNameWithoutExtension(file));
                 var partialOutputPath = Path.Combine(outputDirectory, $"events_{sourceFileName}.parquet");
 
                 await ParquetSerializer.SerializeAsync(rows, partialOutputPath, new ParquetSerializerOptions(), token);
             }
 
-            // Принудительно очищаем коллекцию и даем понять GC, что память можно освободить
-            fileBatch.Clear();
         }
 
         await logger.InfoAsync("parquet_conversion_completed", new 

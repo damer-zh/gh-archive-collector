@@ -13,7 +13,7 @@
 | `core.events` | Нормализованные факты | база `core`, партиция `event_date` | `jobs/mart_load.sql` | `mart.fact_events` |
 | `mart.fact_events` | Факты витрины звёздной схемы | база `mart`, партиция `event_date` | `jobs/mart_load.sql` | Superset |
 | `mart.dim_repository` | SCD2-измерение репозитория | база `mart`, `valid_from/valid_to` | `jobs/mart_load.sql` | Superset |
-| `mart.events_hourly` | Почасовой агрегат витрины | materialized view `events_hourly_mv` | ClickHouse | Superset |
+| `mart.events_hourly` | Почасовой агрегат витрины | таблица `mart.events_hourly` | `jobs/hourly_mart_load.sql` из Iceberg | Superset |
 | `events` Kafka topic | Avro-сообщения событий, key=`event_key` | Kafka topic `github-events` | collector `produce` | sink, Spark Streaming |
 | `raw.topic` | Parquet-копия Kafka-потока по часу | `s3://lake/raw/topic/dt=YYYY-MM-DD/hour=HH/*.parquet` | `jobs/sink.py` | ЛР7–ЛР8 |
 | `lake.clean.events_hourly` | Пакетные почасовые агрегаты | Iceberg, partition `event_date` | `jobs/aggregate.py` | `mart.events_hourly`, Superset |
@@ -26,4 +26,6 @@
 
 ## Связи сервисов
 
-`collector -> lake/raw`; `collector produce -> Schema Registry -> Kafka`; `Kafka -> sink -> lake/raw/topic`; `DuckDB -> lake/clean`; `DuckDB/Iceberg -> Lakekeeper`; `StarRocks -> lake.clean.events`; `Spark batch -> lake.clean.events_hourly`; `Spark Streaming -> lake.clean.events_rt`; `ClickHouse -> lake/clean -> stg -> core -> mart`; `Superset -> mart`.
+`collector -> local raw -> raw-sync -> lake/raw`; `collector produce -> Schema Registry -> Kafka`; `Kafka -> jobs/sink.py -> lake/raw/topic`; `DuckDB -> lake/clean`; `DuckDB/Iceberg -> Lakekeeper`; `StarRocks -> lake.clean.events`; `Spark batch -> lake.clean.events_hourly`; `Spark Streaming -> lake.clean.events_rt`; `ClickHouse -> lake/clean -> stg -> core -> mart`; `Superset -> mart`.
+
+Строки выше описывают целевую конфигурацию; фактическое наличие наборов и связей проверяется после запуска стенда. Копирование в Garage выполняет служба `raw-sync`, только при непустом `COLLECTOR_LAKE_PREFIX`.

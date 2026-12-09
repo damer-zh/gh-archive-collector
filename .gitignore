@@ -63,3 +63,7 @@ nunit-*.xml
 # Data files (.parquet, .csv, .tsv, .data, .db, .sqlite)
 *.parquet
 *.jsonl.gz
+
+# Course stand data and local secrets
+data/
+.venv/

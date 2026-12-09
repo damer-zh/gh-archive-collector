@@ -1,0 +1,22 @@
+# Overlay for the official course stand; add this file to COMPOSE_FILE.
+services:
+  collector:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      COLLECTOR_RAW_DIR: /data/raw
+      COLLECTOR_SCHEMA_DIR: /app/schemas
+    volumes:
+      - ./data/raw:/data/raw
+  raw-sync:
+    profiles: [lab3, lab4, lab5, lab6, lab7, lab8, lab9]
+    build:
+      context: .
+      dockerfile: Dockerfile.sync
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      COLLECTOR_RAW_DIR: /data/raw
+    volumes:
+      - ./data/raw:/data/raw

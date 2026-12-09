@@ -1,30 +1,42 @@
-"""ЛР6: Kafka -> raw.topic. Запуск: python jobs/sink.py."""
-from __future__ import annotations
-import argparse
-import json
+"""Kafka -> Garage Parquet. Commit only the message already stored in S3.
+
+Stable topic/partition/offset object names make retries idempotent. One event per
+object favours correctness and is deliberately simple; compact objects later.
+"""
+import io
 import os
-import uuid
-from collections import defaultdict
 from datetime import datetime, timezone
-from pathlib import Path
+
+import boto3
 import pyarrow as pa
 import pyarrow.parquet as pq
+from botocore.config import Config
 from confluent_kafka import Consumer
 from confluent_kafka.schema_registry import SchemaRegistryClient
 from confluent_kafka.schema_registry.avro import AvroDeserializer
+from confluent_kafka.serialization import MessageField, SerializationContext
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--bootstrap", default=os.getenv("BROKER_BOOTSTRAP", "localhost:9092"))
-    ap.add_argument("--registry", default=os.getenv("REGISTRY_URL", "http://localhost:8081"))
-    ap.add_argument("--topic", default=os.getenv("COLLECTOR_TOPIC", "github-events"))
-    ap.add_argument("--output", default=os.getenv("COLLECTOR_RAW_DIR", "data/raw"))
-    args = ap.parse_args()
-    consumer = Consumer({"bootstrap.servers": args.bootstrap, "group.id": "sink", "auto.offset.reset": "earliest", "enable.auto.commit": False})
-    deserializer = AvroDeserializer(SchemaRegistryClient({"url": args.registry}))
-    consumer.subscribe([args.topic])
-    pending: dict[tuple[str, str], list[dict]] = defaultdict(list)
+def main():
+    topic = os.getenv("COLLECTOR_TOPIC", "github-events")
+    consumer = Consumer({
+        "bootstrap.servers": os.getenv("BROKER_BOOTSTRAP", "localhost:9092"),
+        "group.id": "sink",
+        "auto.offset.reset": "earliest",
+        "enable.auto.commit": False,
+    })
+    registry = SchemaRegistryClient({"url": os.getenv("REGISTRY_URL", "http://localhost:8081")})
+    deserializer = AvroDeserializer(registry)
+    s3 = boto3.client(
+        "s3",
+        endpoint_url=os.getenv("S3_ENDPOINT", "http://localhost:9000"),
+        region_name=os.getenv("S3_REGION", "stand"),
+        aws_access_key_id=os.environ["S3_ACCESS_KEY"],
+        aws_secret_access_key=os.environ["S3_SECRET_KEY"],
+        config=Config(s3={"addressing_style": "path"}),
+    )
+    bucket = os.getenv("COLLECTOR_LAKE_BUCKET", "lake")
+    consumer.subscribe([topic])
     try:
         while True:
             msg = consumer.poll(1.0)
@@ -32,37 +44,29 @@ def main() -> int:
                 continue
             if msg.error():
                 raise RuntimeError(msg.error())
-            item = deserializer(msg.value(), None)
+            item = deserializer(msg.value(), SerializationContext(topic, MessageField.VALUE))
             event_time = item["event_time"]
-            if isinstance(event_time, datetime):
-                event_time = event_time.astimezone(timezone.utc)
-            else:
+            if not isinstance(event_time, datetime):
                 event_time = datetime.fromtimestamp(event_time / 1000, timezone.utc)
-            key = (event_time.strftime("%Y-%m-%d"), event_time.strftime("%H"))
-            pending[key].append({"event_key": item["event_key"], "event_time": event_time.isoformat(), "payload": json.loads(item["payload"])})
-            if len(pending[key]) >= 1000:
-                flush(args.output, pending, key)
-                consumer.commit(message=msg, asynchronous=False)
+            event_time = event_time.astimezone(timezone.utc)
+            timestamp_ms = msg.timestamp()[1]
+            received = datetime.fromtimestamp(timestamp_ms / 1000, timezone.utc) if timestamp_ms >= 0 else event_time
+            key = (
+                f"raw/topic/dt={received:%Y-%m-%d}/hour={received:%H}/"
+                f"{msg.topic()}-{msg.partition()}-{msg.offset()}.parquet"
+            )
+            table = pa.Table.from_pylist([{
+                "event_key": item["event_key"],
+                "event_time": event_time,
+                "payload": item["payload"],
+            }])
+            output = io.BytesIO()
+            pq.write_table(table, output, compression="zstd")
+            s3.put_object(Bucket=bucket, Key=key, Body=output.getvalue())
+            consumer.commit(message=msg, asynchronous=False)
     finally:
         consumer.close()
 
 
-def flush(root: str, pending: dict, key: tuple[str, str]) -> None:
-    rows = pending.pop(key, [])
-    if not rows:
-        return
-    day, hour = key
-    directory = Path(root) / "topic" / f"dt={day}" / f"hour={hour}"
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / f"events-{day.replace('-', '')}{hour}-{uuid.uuid4().hex[:12]}.parquet"
-    table = pa.Table.from_pylist(rows, schema=pa.schema([
-        pa.field("event_key", pa.string()),
-        pa.field("event_time", pa.string()),
-        pa.field("payload", pa.string()),
-    ]))
-    table = table.set_column(2, "payload", pa.array([json.dumps(r["payload"], ensure_ascii=False) for r in rows]))
-    pq.write_table(table, target, compression="zstd")
-
-
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

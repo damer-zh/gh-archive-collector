@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import pathlib
+import re
 from typing import Iterable
 
 
@@ -39,7 +40,13 @@ def main() -> int:
     else:
         parser.error("укажите --root или --bucket")
 
-    expired = [(item, stamp) for item, stamp in candidates if stamp < cutoff]
+    def partition_date(item):
+        match = re.search(r"(?:^|/)(?:dt|event_date)=(\d{4}-\d{2}-\d{2})(?:/|$)", str(item))
+        return dt.date.fromisoformat(match.group(1)) if match else None
+
+    # Keep the whole partition until its UTC day is older than the retention period.
+    expired = [(item, stamp) for item, stamp in candidates
+               if (day := partition_date(item)) is not None and day < cutoff.date()]
     for item, stamp in expired:
         print(f"{'WOULD DELETE' if args.dry_run else 'DELETE'}\t{stamp.isoformat()}\t{item}")
         if not args.dry_run:
