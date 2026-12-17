@@ -8,7 +8,7 @@
 | `raw.stream` (lake) | Копия закрытого потокового сырья | `s3://lake/raw/stream/dt=YYYY-MM-DD/hour=HH/*.jsonl.gz` | collector | DuckDB, ЛР3 |
 | `raw.history` (lake) | Копия исторического сырья | `s3://lake/raw/history/dt=YYYY-MM-DD/hour=HH/*.jsonl.gz` | collector | DuckDB, ЛР3 |
 | `clean.events` | Очищенные события, дедупликация по `event_key`, UTC | `s3://lake/clean/events/event_date=YYYY-MM-DD/*.parquet` | `jobs/clean.sql` | Iceberg, ClickHouse |
-| `lake.clean.events` | Iceberg-таблица очищенных событий | каталог Lakekeeper, namespace `clean` | `jobs/iceberg_load.sql` | StarRocks, ЛР5 |
+| `lake.clean.events` | Iceberg-таблица очищенных событий; текущая схема `event_key STRING, event_time TIMESTAMP, payload STRING, event_date DATE, source STRING`; скрытая партиция `days(event_time)`; 116 345 строк в текущем состоянии | каталог Lakekeeper, namespace `clean`, `s3://lake` | `jobs/iceberg_load.sql`; schema evolution в Spark | StarRocks, Spark, ЛР5 |
 | `stg.events` | Приёмный слой ClickHouse | база `stg`, партиция `event_date` | `jobs/stg_load.sql` | `core.events` |
 | `core.events` | Нормализованные факты | база `core`, партиция `event_date` | `jobs/mart_load.sql` | `mart.fact_events` |
 | `mart.fact_events` | Факты витрины звёздной схемы | база `mart`, партиция `event_date` | `jobs/mart_load.sql` | Superset |

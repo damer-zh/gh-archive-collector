@@ -6,9 +6,12 @@ services:
       dockerfile: Dockerfile
     environment:
       COLLECTOR_RAW_DIR: /data/raw
+      COLLECTOR_PARQUET_DIR: /data/duckdb/parquet/events
       COLLECTOR_SCHEMA_DIR: /app/schemas
     volumes:
       - ./data/raw:/data/raw
+      - ./data/duckdb:/data/duckdb
+    networks: [stand]
   raw-sync:
     profiles: [lab3, lab4, lab5, lab6, lab7, lab8, lab9]
     build:
@@ -20,3 +23,4 @@ services:
       COLLECTOR_RAW_DIR: /data/raw
     volumes:
       - ./data/raw:/data/raw
+    networks: [stand]
