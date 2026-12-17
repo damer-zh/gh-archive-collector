@@ -8,16 +8,17 @@ using Collector.Infrastructure;
 
 namespace Collector.Storage;
 
-public sealed class RawEventStore(CollectorOptions options, MetricsServer metrics)
+public sealed class RawEventStore(CollectorOptions options, MetricsServer metrics, JsonLogger logger)
 {
     public async Task<bool> WriteHourAsync(DateTime hour, string partition, IAsyncEnumerable<RawEvent> events, CancellationToken token)
     {
-        var limitBytes = checked((long)(options.RawLimitGb * 1024 * 1024 * 1024));
-        var directory = Path.Combine(options.RawDirectory, partition, $"dt={hour:yyyy-MM-dd}", $"hour={hour:HH}");
+        var limitBytes = checked((long)(options.Storage.RawLimitGb * 1024 * 1024 * 1024));
+        var directory = Path.Combine(options.Storage.RawDirectory, partition, $"dt={hour:yyyy-MM-dd}", $"hour={hour:HH}");
         Directory.CreateDirectory(directory);
         var target = Path.Combine(directory, $"events-{hour:yyyyMMddHH}.jsonl.gz");
         if (File.Exists(target)) return false;
         var temporary = target + ".tmp";
+        long writtenEvents = 0;
         try
         {
             await using (var file = File.Create(temporary))
@@ -28,15 +29,15 @@ public sealed class RawEventStore(CollectorOptions options, MetricsServer metric
                 {
                     using var payload = JsonDocument.Parse(item.Payload);
                     await writer.WriteLineAsync(JsonSerializer.Serialize(new { event_key = item.EventKey, event_time = item.EventTime, received_at = DateTimeOffset.UtcNow, source = "github", payload = payload.RootElement }));
-                    metrics.Events++;
+                    writtenEvents++;
                 }
                 await writer.FlushAsync(token);
             }
             var incoming = new FileInfo(temporary).Length;
-            if (incoming > limitBytes) throw new IOException($"Один час превышает лимит {options.RawLimitGb:0.###} GB.");
+            if (incoming > limitBytes) throw new IOException($"Один час превышает лимит {options.Storage.RawLimitGb:0.###} GB.");
             var closed = new[] { "stream", "history" }
-                .SelectMany(name => Directory.Exists(Path.Combine(options.RawDirectory, name))
-                    ? Directory.EnumerateFiles(Path.Combine(options.RawDirectory, name), "*.jsonl.gz", SearchOption.AllDirectories)
+                .SelectMany(name => Directory.Exists(Path.Combine(options.Storage.RawDirectory, name))
+                    ? Directory.EnumerateFiles(Path.Combine(options.Storage.RawDirectory, name), "*.jsonl.gz", SearchOption.AllDirectories)
                     : Enumerable.Empty<string>())
                 .OrderBy(path => Path.GetFileName(path), StringComparer.Ordinal).ToList();
             var currentBytes = closed.Sum(path => new FileInfo(path).Length);
@@ -51,25 +52,32 @@ public sealed class RawEventStore(CollectorOptions options, MetricsServer metric
                 File.Delete(old);
                 if (File.Exists(marker)) File.Delete(marker);
                 currentBytes -= size;
-                await new JsonLogger().InfoAsync("rotated", new { file = old, bytes = size });
+                await logger.InfoAsync("rotated", new { file = old, bytes = size });
             }
             if (currentBytes + incoming > limitBytes)
                 throw new IOException("Лимит сырья достигнут, а закрытые файлы ещё не скопированы в озеро.");
             File.Move(temporary, target, true);
+            metrics.Events += writtenEvents;
             metrics.LastSuccess = DateTimeOffset.UtcNow;
             return true;
         }
         catch
         {
-            if (File.Exists(temporary)) File.Delete(temporary);
+            try
+            {
+                File.Delete(temporary);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+
             throw;
         }
     }
 
     private string GetSyncMarkerPath(string file)
     {
-        var relative = Path.GetRelativePath(options.RawDirectory, file).Replace('\\', '/');
+        var relative = Path.GetRelativePath(options.Storage.RawDirectory, file).Replace('\\', '/');
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(relative))).ToLowerInvariant();
-        return Path.Combine(options.RawDirectory, "state", "synced", hash);
+        return Path.Combine(options.Storage.RawDirectory, "state", "synced", hash);
     }
 }

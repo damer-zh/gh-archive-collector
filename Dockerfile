@@ -10,4 +10,5 @@ WORKDIR /app
 COPY --from=build /out/ ./
 COPY schemas/ ./schemas/
 ENV COLLECTOR_RAW_DIR=/data/raw COLLECTOR_SCHEMA_DIR=/app/schemas
+USER 1000:1000
 ENTRYPOINT ["dotnet", "/app/Collector.dll"]

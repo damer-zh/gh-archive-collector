@@ -21,10 +21,21 @@ public sealed class MetricsServer(int port, string mode)
                 var context = await listener.GetContextAsync().WaitAsync(token);
                 var body = $"collector_events_total{{mode=\"{mode}\"}} {Events}\ncollector_errors_total{{mode=\"{mode}\"}} {Errors}\ncollector_last_success_timestamp_seconds {(LastSuccess?.ToUnixTimeSeconds() ?? 0)}\n";
                 var bytes = Encoding.UTF8.GetBytes(body);
-                context.Response.ContentType = "text/plain; version=0.0.4";
-                context.Response.ContentLength64 = bytes.Length;
-                await context.Response.OutputStream.WriteAsync(bytes, token);
-                context.Response.Close();
+                try
+                {
+                    context.Response.ContentType = "text/plain; version=0.0.4";
+                    context.Response.ContentLength64 = bytes.Length;
+                    await context.Response.OutputStream.WriteAsync(bytes, token);
+                }
+                catch (HttpListenerException)
+                {
+                    Errors++;
+                }
+                finally
+                {
+                    try { context.Response.Close(); }
+                    catch (HttpListenerException) { Errors++; }
+                }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

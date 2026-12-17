@@ -11,7 +11,19 @@ public sealed class RetryingHttpClient(HttpClient client, JsonLogger logger, int
             try
             {
                 var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-                if (response.IsSuccessStatusCode) return new ResponseStream(await response.Content.ReadAsStreamAsync(cancellationToken), response);
+                if (response.IsSuccessStatusCode)
+                {
+                    try
+                    {
+                        var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+                        return new ResponseStream(stream, response);
+                    }
+                    catch
+                    {
+                        response.Dispose();
+                        throw;
+                    }
+                }
 
                 var retryAfter = response.Headers.RetryAfter?.Delta ?? TimeSpan.Zero;
                 var error = new HttpRequestException($"Response status code does not indicate success: {(int)response.StatusCode} ({response.ReasonPhrase}).", null, response.StatusCode);
@@ -57,17 +69,29 @@ public sealed class RetryingHttpClient(HttpClient client, JsonLogger logger, int
         {
             if (disposing)
             {
-                inner.Dispose();
-                response.Dispose();
+                try
+                {
+                    inner.Dispose();
+                }
+                finally
+                {
+                    response.Dispose();
+                }
             }
             base.Dispose(disposing);
         }
 
         public override async ValueTask DisposeAsync()
         {
-            await inner.DisposeAsync();
-            response.Dispose();
-            GC.SuppressFinalize(this);
+            try
+            {
+                await inner.DisposeAsync();
+            }
+            finally
+            {
+                response.Dispose();
+                GC.SuppressFinalize(this);
+            }
         }
     }
 }
